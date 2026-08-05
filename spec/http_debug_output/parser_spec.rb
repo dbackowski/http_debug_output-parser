@@ -405,6 +405,105 @@ RSpec.describe HttpDebugOutput::Parser do # rubocop:disable Metrics/BlockLength
     }
   end
 
+  # Invented order-API traffic in the escaped (inspected) form that Parser#normalize exists to
+  # undo: literal "\r\n" escape sequences, "<- " markers alone on their own line and blank lines
+  # padding every entry. Regenerate with spec/fixtures/generate_escaped_debug_output.rb, which
+  # documents why each property matters; it lives in a file because the trailing whitespace on the
+  # standalone markers is significant.
+  let(:escaped_debug_output) do
+    File.read(File.expand_path('../fixtures/escaped_debug_output.txt', __dir__))
+  end
+
+  let(:expected_output_for_escaped_debug_output) do # rubocop:disable Metrics/BlockLength
+    {
+      request: {
+        method: 'POST',
+        path: '/v1/orders',
+        protocol: 'HTTP/1.1',
+        headers: ['Content-Type: application/json',
+                  'Accept-Encoding: identity',
+                  'X-Auth-Token: [FILTERED]Accept: */*',
+                  'User-Agent: Ruby',
+                  'Connection: close',
+                  'Host: orders-api.example.com',
+                  'Content-Length: 1180'],
+        payload: {
+          'orderId' => 'ORD-00000001',
+          'currency' => 'USD',
+          'totalCents' => 15_500,
+          'customer' => {
+            'firstName' => 'Ada',
+            'lastName' => 'Lovelace',
+            'email' => 'ada@example.com',
+            'ipAddress' => '203.0.113.10'
+          },
+          'paymentToken' => '[FILTERED]',
+          'items' => [
+            { 'sku' => 'SPR-00012',
+              'description' => expected_item_description,
+              'quantity' => 2,
+              'unitPriceCents' => 7000,
+              'taxable' => true },
+            { 'sku' => 'COG-00042',
+              'description' => 'Cog, 8 tooth',
+              'quantity' => 1,
+              'unitPriceCents' => 1500,
+              'taxable' => false }
+          ],
+          # Backslashes and the tab must survive decoding as themselves. linePattern is the
+          # ordering guard: unescaping sequentially rather than in one pass would turn this
+          # value into a real carriage return + newline.
+          'diagnostics' => {
+            'logPath' => 'C:\logs\orders.txt',
+            'linePattern' => '\r\n',
+            'columnSeparator' => "sku\tqty"
+          },
+          'metadata' => { 'note' => 'Order for Invoice #10000001' }
+        }
+      },
+      response: {
+        protocol: 'HTTP/1.1',
+        status: '422',
+        message: 'Unprocessable Entity',
+        headers: ['Date: Sun, 26 Jul 2026 13:51:21 GMT',
+                  'Content-Type: application/json;charset=UTF-8',
+                  'Transfer-Encoding: chunked',
+                  'Connection: close',
+                  'Cache-Control: no-cache, no-store, private, must-revalidate, max-age=0',
+                  'x-content-type-options: nosniff',
+                  'x-request-id: REQ-00000001',
+                  "x-trace-detail: validate\tprice\tpersist",
+                  'strict-transport-security: max-age=31536000; includeSubDomains',
+                  'Set-Cookie: session=0123456789ABCDEF0123456789ABCDEF; Path=/; Secure; HttpOnly',
+                  'Server: example-gateway',
+                  # Chunk size, which the parser folds in with the headers. Pre-existing
+                  # behaviour, pinned here rather than changed.
+                  '8e'],
+        payload: {
+          'status' => 422,
+          'errorCode' => 'E1042',
+          'message' => 'items[1].quantity must be greater than zero',
+          'errorType' => 'validation',
+          'requestId' => 'REQ-00000001'
+        }
+      }
+    }
+  end
+
+  # The unicode escapes arrive at two different depths -- "\u003c" escaped once more by the
+  # capture, the bullets passed through -- and both must decode.
+  let(:expected_item_description) do
+    <<~DESCRIPTION.chomp
+      Sprocket Assembly - 12 tooth <span class="legacy-part">This revision is no longer stocked</span>
+      <strong>Includes</strong>
+      • Hardened steel bushing
+      • Mounting plate & shims
+
+      <strong>Not included</strong>
+      • Drive belt
+    DESCRIPTION
+  end
+
   it 'has a version number' do
     expect(HttpDebugOutput::Parser::VERSION).not_to be nil
   end
@@ -423,5 +522,9 @@ RSpec.describe HttpDebugOutput::Parser do # rubocop:disable Metrics/BlockLength
 
   it 'parses debug output for POST request (404 response)' do
     expect(HttpDebugOutput::Parser.new(debug_output_for_post_request_404).call).to eq(expected_output_for_post_request_404)
+  end
+
+  it 'parses escaped debug output for POST request (422 response)' do
+    expect(HttpDebugOutput::Parser.new(escaped_debug_output).call).to eq(expected_output_for_escaped_debug_output)
   end
 end

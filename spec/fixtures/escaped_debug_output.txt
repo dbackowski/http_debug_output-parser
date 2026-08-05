@@ -1,0 +1,66 @@
+opening connection to orders-api.example.com:443...
+
+
+opened
+
+
+starting SSL for orders-api.example.com:443...
+
+
+SSL established, protocol: TLSv1.3, cipher: TLS_AES_256_GCM_SHA384
+
+
+<- 
+\"POST /v1/orders HTTP/1.1\r\nContent-Type: application/json\r\nAccept-Encoding: identity\r\nX-Auth-Token: [FILTERED]Accept: */*\r\nUser-Agent: Ruby\r\nConnection: close\r\nHost: orders-api.example.com\r\nContent-Length: 1180\r\n\r\n\"
+
+
+<- 
+\"{\"orderId\":\"ORD-00000001\",\"currency\":\"USD\",\"totalCents\":15500,\"customer\":{\"firstName\":\"Ada\",\"lastName\":\"Lovelace\",\"email\":\"ada@example.com\",\"ipAddress\":\"203.0.113.10\"},\"paymentToken\":\"[FILTERED]\",\"items\":[{\"sku\":\"SPR-00012\",\"description\":\"Sprocket Assembly - 12 tooth \\u003cspan class=\\\"legacy-part\\\"\\u003eThis revision is no longer stocked\\u003c/span\\u003e\\n\\u003cstrong\\u003eIncludes\\u003c/strong\\u003e\\n\u2022 Hardened steel bushing\\n\u2022 Mounting plate \\u0026 shims\\n\\n\\u003cstrong\\u003eNot included\\u003c/strong\\u003e\\n\u2022 Drive belt\",\"quantity\":2,\"unitPriceCents\":7000,\"taxable\":true},{\"sku\":\"COG-00042\",\"description\":\"Cog, 8 tooth\",\"quantity\":1,\"unitPriceCents\":1500,\"taxable\":false}],\"diagnostics\":{\"logPath\":\"C:\\\\logs\\\\orders.txt\",\"linePattern\":\"\\\\r\\\\n\",\"columnSeparator\":\"sku\\tqty\"},\"metadata\":{\"note\":\"Order for Invoice #10000001\"}}\"
+
+
+-> \"HTTP/1.1 422 Unprocessable Entity\r\n\"
+
+-> \"Date: Sun, 26 Jul 2026 13:51:21 GMT\r\n\"
+
+-> \"Content-Type: application/json;charset=UTF-8\r\n\"
+
+-> \"Transfer-Encoding: chunked\r\n\"
+
+-> \"Connection: close\r\n\"
+
+-> \"Cache-Control: no-cache, no-store, private, must-revalidate, max-age=0\r\n\"
+
+-> \"x-content-type-options: nosniff\r\n\"
+
+-> \"x-request-id: REQ-00000001\r\n\"
+
+-> \"x-trace-detail: validate\tprice\tpersist\r\n\"
+
+-> \"strict-transport-security: max-age=31536000; includeSubDomains\r\n\"
+
+-> \"Set-Cookie: session=0123456789ABCDEF0123456789ABCDEF; Path=/; Secure; HttpOnly\r\n\"
+
+-> \"Server: example-gateway\r\n\"
+
+-> \"\r\n\"
+
+-> \"8e\r\n\"
+
+reading 142 bytes...
+
+-> \"{\"status\":422,\"errorCode\":\"E1042\",\"message\":\"items[1].quantity must be greater than zero\",\"errorType\":\"validation\",\"requestId\":\"REQ-00000001\"}\"
+
+read 142 bytes
+
+reading 2 bytes...
+
+-> \"\r\n\"
+
+read 2 bytes
+
+-> \"0\r\n\"
+
+-> \"\r\n\"
+
+Conn close
+
