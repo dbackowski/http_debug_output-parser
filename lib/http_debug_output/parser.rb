@@ -4,114 +4,111 @@ require_relative 'parser/version'
 require 'json'
 
 module HttpDebugOutput
+  # Parses the first request/response exchange found in the debug output.
   class Parser
-    ESCAPE_SEQUENCES = {
-      '\\\\' => '\\',
-      '\\r' => "\r",
-      '\\n' => "\n",
-      '\\t' => "\t",
-      '\\"' => '"'
-    }.freeze
+    SENT = '<-'
+    READING = 'reading'
+
+    # Net::HTTP writes one String#dump'ed entry per line. Some log pipelines escape the surrounding
+    # quotes as well (\"...\") and put the marker on its own line, hence the \s+ and the backreference.
+    DUMPED_ENTRY = /^(?<marker><-|->)\s+(?<quote>\\?")(?<text>.*)\k<quote>[ \t]*$|^reading /
+
+    # Already unescaped output: an entry may span lines and contain bare quotes, so it only ends at
+    # a quote followed by the next log line.
+    RAW_ENTRY = /^(?<marker><-|->) "(?<text>.*?)"(?=\s*(?:^(?:<-|->|reading|read|Conn) |\z))|^reading /m
+
+    # Escape sequences String#dump produces. Surrogate halves (\ud83d) are not among them: those are
+    # JSON escapes and are left for JSON.parse.
+    ESCAPE_SEQUENCE = /\\(?:x\h{2}|u\{\h+\}|u(?![dD][89a-fA-F])\h{4}|[\\"#abefnrtv])/
 
     def initialize(debug_output)
-      @debug_output = normalize(debug_output).split("\n")
+      @debug_output = debug_output
     end
 
     def call
+      sent, received = first_exchange
+
       {
-        request: parse_request,
-        response: parse_response
+        request: parse_request(sent),
+        response: parse_response(received)
       }
     end
 
     private
 
-    def parse_request
-      lines = request_lines
-      method, path, protocol = lines.first.split
-      headers = headers_from(lines) { |line| line == '' }
+    def parse_request(sent)
+      return if sent.empty?
 
-      {
-        method:,
-        path:,
-        protocol:,
-        headers:,
-        payload: parse_payload(lines[headers.count + 1..])
-      }
+      # Net::HTTP writes the whole head at once and the body separately.
+      head, *body = sent.map(&:last)
+      start_line, *headers = head_lines(head)
+      method, path, protocol = start_line.split
+
+      { method:, path:, protocol:, headers:, payload: parse_payload(body.join) }
     end
 
-    def parse_response
-      lines = response_lines
-      protocol, status, *message = lines.first.split
-      headers = headers_from(lines) { |line| line.start_with?('reading') }
+    def parse_response(received)
+      head = received.take_while { |_, text| !text.chomp.empty? }
+      return if head.empty?
 
-      {
-        protocol:,
-        status:,
-        message: message.join(' '),
-        headers:,
-        payload: parse_payload(lines[headers.count + 2..payload_end_index(lines) - 1])
-      }
+      start_line, *headers = head_lines(head.map(&:last).join)
+      protocol, status, *message = start_line.split
+      body = response_body(received.drop(head.count), headers)
+
+      { protocol:, status:, message: message.join(' '), headers:, payload: parse_payload(body) }
     end
 
-    def request_lines
-      @debug_output[find_range_for_start_and_end_strings('<- ', '-> ', last_occurence_of_end: false)]
-        .map { |line| clean_line(line.gsub('<- ', '')) }
+    # Decoded text may be invalid UTF-8 (Latin-1 headers, binary bodies), which a regexp raises on.
+    def head_lines(head)
+      head.lines(chomp: true).reject(&:empty?)
     end
 
-    def response_lines
-      @debug_output[find_range_for_start_and_end_strings('-> ', 'read ')]
-        .map { |line| clean_line(line.gsub('-> ', '')) }
-        .filter { |line| line != '' }
+    # Every body read is announced by a "reading ..." line. In a chunked response each chunk takes
+    # two reads, the data and its trailing CRLF; chunk sizes are never announced.
+    def response_body(entries, headers)
+      reads = entries.slice_before { |marker, _| marker == READING }
+                     .select { |read| read.first.first == READING }
+      reads = reads.each_slice(2).map(&:first) if chunked?(headers)
+      reads.flatten(1).map(&:last).join
     end
 
-    def headers_from(lines)
-      lines[1..].take_while { |line| !yield(line) }
+    def chunked?(headers)
+      headers.any? { |header| header.scrub.match?(/\Atransfer-encoding:.*\bchunked\b/i) }
     end
 
-    def payload_end_index(lines)
-      lines.rindex { |line| line.start_with?('read ') } || lines.count
+    def parse_payload(body)
+      JSON.parse(body) unless body.empty?
+    rescue JSON::ParserError
+      body
     end
 
-    def parse_payload(lines)
-      payload = lines.join
-      payload.empty? ? nil : JSON.parse(payload)
+    def first_exchange
+      exchange = entries.drop_while { |marker, _| marker != SENT }
+      sent = exchange.take_while { |marker, _| marker == SENT }
+      [sent, exchange.drop(sent.count).take_while { |marker, _| marker != SENT }]
     end
 
-    def normalize(debug_output)
-      return debug_output unless escaped?(debug_output)
+    # [marker, text] pairs in log order.
+    def entries
+      escaped = escaped?
+      entry = escaped ? DUMPED_ENTRY : RAW_ENTRY
 
-      lines = debug_output.split("\n").reject { |line| line.strip.empty? }
-      join_markers(lines).map { |line| unescape(line) }.join("\n")
-    end
+      @debug_output.to_enum(:scan, entry).map do
+        match = Regexp.last_match
+        next [READING, ''] unless match[:marker]
 
-    def escaped?(debug_output)
-      !debug_output.include?("\r") && debug_output.include?('\r\n')
-    end
-
-    def join_markers(lines)
-      lines.each_with_object([]) do |line, joined|
-        if joined.last&.match?(/\A(?:<-|->)\s*\z/)
-          joined[-1] = "#{joined.last.strip} #{line}"
-        else
-          joined << line
-        end
+        [match[:marker], escaped ? unescape(match[:text]) : match[:text]]
       end
     end
 
-    def unescape(line)
-      line.gsub(/\\(?:\\|r|n|t|")/) { |sequence| ESCAPE_SEQUENCES[sequence] }
+    def escaped?
+      !@debug_output.include?("\r") && @debug_output.include?('\r\n')
     end
 
-    def find_range_for_start_and_end_strings(start_index_string, end_index_string, last_occurence_of_end: true)
-      start_index = @debug_output.find_index { |line| line.start_with?(start_index_string) }
-      end_index_method = last_occurence_of_end ? :rindex : :find_index
-      end_index = @debug_output.public_send(end_index_method) { |line| line.start_with?(end_index_string) }
-      start_index..end_index - 1
-    end
-
-    def clean_line(line)
-      line.gsub("\r", '').gsub(/\A"/, '').gsub(/"\Z/, '')
+    # Decoded one sequence at a time, as bytes, because String#undump rejects a string that mixes
+    # \x and \u escapes or contains non-ASCII characters.
+    def unescape(text)
+      text.b.gsub(ESCAPE_SEQUENCE) { |sequence| %("#{sequence}").undump.b }.force_encoding(Encoding::UTF_8)
     end
   end
 end

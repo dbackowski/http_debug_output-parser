@@ -6,7 +6,7 @@
 # either a reserved documentation value (example.com, RFC 5737 IPs) or an obvious placeholder.
 #
 # What the fixture *does* reproduce is the shape of net/http debug output captured in its escaped
-# (inspected) form, which is what Parser#normalize exists to undo. Each property below is load
+# (inspected) form, which is what Parser#unescape exists to undo. Each property below is load
 # bearing; changing one stops exercising a branch of the fix:
 #
 #   1. CRLFs are literal "\r\n" pairs      -> without unescaping, the request line never splits
@@ -15,7 +15,7 @@
 #   3. "<- " markers stand alone           -> the marker must be rejoined with the payload line
 #      (with significant trailing space)      that follows it
 #   4. blank lines pad every entry         -> they must be dropped before the range scan
-#   5. a real tab, escaped to "\t"         -> exercises the tab branch of ESCAPE_SEQUENCES
+#   5. a real tab, escaped to "\t"         -> exercises the tab branch of ESCAPE_SEQUENCE
 #   6. "\\" pairs around a literal         -> exercises the escaped-backslash branch, and guards
 #      backslash-r ("linePattern")            the single-pass gsub: "\\r" must decode to a literal
 #                                             backslash + r, NOT to a carriage return
@@ -168,8 +168,7 @@ lines.push('<- ', quoted_and_escaped(request_body), '', '')
 # The response side is padded with a single blank line per entry.
 response_entries = ["HTTP/1.1 422 Unprocessable Entity\r\n"]
 response_entries.concat(RESPONSE_HEADERS.map { |header| "#{header}\r\n" })
-# Blank line closing the headers, then the chunk size. The parser folds the chunk size in with the
-# headers; that is pre-existing behaviour this fixture pins rather than changes.
+# Blank line closing the headers, then the chunk size, which must not end up in the parsed headers.
 response_entries.push("\r\n", "#{response_body.bytesize.to_s(16)}\r\n")
 response_entries.each { |entry| lines.push("-> #{quoted_and_escaped(entry)}", '') }
 

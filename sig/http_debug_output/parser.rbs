@@ -1,6 +1,25 @@
 module HttpDebugOutput
-  module Parser
+  class Parser
     VERSION: String
-    # See the writing guide of rbs: https://github.com/ruby/rbs#guides
+
+    type request = {
+      method: String?,
+      path: String?,
+      protocol: String?,
+      headers: Array[String],
+      payload: untyped
+    }
+
+    type response = {
+      protocol: String?,
+      status: String?,
+      message: String,
+      headers: Array[String],
+      payload: untyped
+    }
+
+    def initialize: (String debug_output) -> void
+
+    def call: () -> { request: request?, response: response? }
   end
 end

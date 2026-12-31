@@ -86,29 +86,32 @@ gem install http_debug_output-parser
 
 ## Usage
 
-```ruby
-require 'http_debug_output-parser'
+Capture the debug output with `set_debug_output`, then pass it to the parser:
 
-debug_output = <<~DEBUG
-opening connection to api.open-notify.org:80...
-opened
-<- "GET /astros.json HTTP/1.1\r\nAccept-Encoding: gzip;q=1.0,deflate;q=0.6,identity;q=0.3\r\nAccept: */*\r\nUser-Agent: Ruby\r\nConnection: close\r\nHost: api.open-notify.org\r\n\r\n"
--> "HTTP/1.1 200 OK\r\n"
--> "Server: nginx/1.10.3\r\n"
--> "Date: Thu, 13 Feb 2025 18:58:02 GMT\r\n"
--> "Content-Type: application/json\r\n"
--> "Content-Length: 587\r\n"
--> "Connection: close\r\n"
--> "access-control-allow-origin: *\r\n"
--> "\r\n"
-reading 587 bytes...
--> "{\"people\": [{\"craft\": \"ISS\", \"name\": \"Oleg Kononenko\"}, {\"craft\": \"ISS\", \"name\": \"Nikolai Chub\"}, {\"craft\": \"ISS\", \"name\": \"Tracy Caldwell Dyson\"}, {\"craft\": \"ISS\", \"name\": \"Matthew Dominick\"}, {\"craft\": \"ISS\", \"name\": \"Michael Barratt\"}, {\"craft\": \"ISS\", \"name\": \"Jeanette Epps\"}, {\"craft\": \"ISS\", \"name\": \"Alexander Grebenkin\"}, {\"craft\": \"ISS\", \"name\": \"Butch Wilmore\"}, {\"craft\": \"ISS\", \"name\": \"Sunita Williams\"}, {\"craft\": \"Tiangong\", \"name\": \"Li Guangsu\"}, {\"craft\": \"Tiangong\", \"name\": \"Li Cong\"}, {\"craft\": \"Tiangong\", \"name\": \"Ye Guangfu\"}], \"number\": 12, \"message\": \"success\"}"
-read 587 bytes
-Conn close
-DEBUG
+```ruby
+require 'net/http'
+require 'http_debug_output/parser'
+
+debug_output = +''
+
+http = Net::HTTP.new('api.open-notify.org', 80)
+http.set_debug_output(debug_output)
+http.get('/astros.json', 'Accept-Encoding' => 'identity')
 
 pp HttpDebugOutput::Parser.new(debug_output).call
 ```
+
+`Accept-Encoding: identity` asks the server not to compress the response. `Net::HTTP` requests gzip by default and logs the compressed bytes, which the parser returns as they are.
+
+### Good to know
+
+* JSON payloads are parsed. Any other payload is returned as a string, and an empty one as `nil`.
+
+* Only the first request and its response are parsed, even if the output contains more of them. `:request` or `:response` is `nil` when it is missing from the output.
+
+* Request bodies sent with `Transfer-Encoding: chunked` are not decoded.
+
+* **The debug output contains secrets.** Headers such as `Authorization` and `Cookie`, as well as payloads, are returned unmasked. Filter them before logging or storing the result.
 
 ## Development
 
