@@ -96,16 +96,16 @@ debug_output = +''
 
 http = Net::HTTP.new('api.open-notify.org', 80)
 http.set_debug_output(debug_output)
-http.get('/astros.json', 'Accept-Encoding' => 'identity')
+http.get('/astros.json')
 
 pp HttpDebugOutput::Parser.new(debug_output).call
 ```
 
-`Accept-Encoding: identity` asks the server not to compress the response. `Net::HTTP` requests gzip by default and logs the compressed bytes, which the parser returns as they are.
-
 ### Good to know
 
 * JSON payloads are parsed. Any other payload is returned as a string, and an empty one as `nil`.
+
+* Payloads with `Content-Encoding: gzip` or `deflate` are decompressed. Other encodings, such as `br`, are returned as they are.
 
 * Only the first request and its response are parsed, even if the output contains more of them. `:request` or `:response` is `nil` when it is missing from the output.
 

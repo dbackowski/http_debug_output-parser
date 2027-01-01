@@ -2,6 +2,7 @@
 
 require_relative 'parser/version'
 require 'json'
+require 'zlib'
 
 module HttpDebugOutput
   # Parses the first request/response exchange found in the debug output.
@@ -44,7 +45,7 @@ module HttpDebugOutput
       start_line, *headers = head_lines(head)
       method, path, protocol = start_line.split
 
-      { method:, path:, protocol:, headers:, payload: parse_payload(body.join) }
+      { method:, path:, protocol:, headers:, payload: parse_payload(body.join, headers) }
     end
 
     def parse_response(received)
@@ -55,7 +56,7 @@ module HttpDebugOutput
       protocol, status, *message = start_line.split
       body = response_body(received.drop(head.count), headers)
 
-      { protocol:, status:, message: message.join(' '), headers:, payload: parse_payload(body) }
+      { protocol:, status:, message: message.join(' '), headers:, payload: parse_payload(body, headers) }
     end
 
     # Decoded text may be invalid UTF-8 (Latin-1 headers, binary bodies), which a regexp raises on.
@@ -68,18 +69,35 @@ module HttpDebugOutput
     def response_body(entries, headers)
       reads = entries.slice_before { |marker, _| marker == READING }
                      .select { |read| read.first.first == READING }
-      reads = reads.each_slice(2).map(&:first) if chunked?(headers)
+      reads = reads.each_slice(2).map(&:first) if header?(headers, 'transfer-encoding', /\bchunked\b/i)
       reads.flatten(1).map(&:last).join
     end
 
-    def chunked?(headers)
-      headers.any? { |header| header.scrub.match?(/\Atransfer-encoding:.*\bchunked\b/i) }
+    def header?(headers, name, pattern)
+      headers.any? do |header|
+        key, value = header.scrub.split(':', 2)
+        key.casecmp?(name) && value.to_s.match?(pattern)
+      end
     end
 
-    def parse_payload(body)
-      JSON.parse(body) unless body.empty?
+    def parse_payload(body, headers)
+      return if body.empty?
+
+      body = decompress(body) if header?(headers, 'content-encoding', /\A\s*(?:x-)?(?:gzip|deflate)\s*\z/i)
+      JSON.parse(body)
     rescue JSON::ParserError
       body
+    end
+
+    # Adding 32 to the window size detects gzip and zlib headers, as Net::HTTP does. A body that is
+    # truncated, or was logged already decompressed, is returned unchanged.
+    def decompress(body)
+      inflater = Zlib::Inflate.new(Zlib::MAX_WBITS + 32)
+      (inflater.inflate(body) + inflater.finish).force_encoding(Encoding::UTF_8)
+    rescue Zlib::Error
+      body
+    ensure
+      inflater&.close
     end
 
     def first_exchange

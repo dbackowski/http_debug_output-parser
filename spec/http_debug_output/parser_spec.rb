@@ -2,6 +2,7 @@
 
 require 'net/http'
 require 'socket'
+require 'zlib'
 
 RSpec.describe HttpDebugOutput::Parser do # rubocop:disable Metrics/BlockLength
   let(:debug_output_for_get_request) do
@@ -593,6 +594,34 @@ RSpec.describe HttpDebugOutput::Parser do # rubocop:disable Metrics/BlockLength
 
       expect(result[:request][:payload]).to eq('a=1&b=2')
       expect(result[:response][:payload]).to eq("<p>\r\n\r\nhi</p>")
+    end
+
+    it 'decompresses gzip and deflate payloads' do
+      payload = { 'a' => 'ż' * 50 }
+      gzip = Zlib.gzip(payload.to_json)
+      gzip_response = respond_with(gzip, 'Content-Encoding: gzip')
+      result = parse(gzip_response) { |http| http.post('/', gzip, 'Content-Encoding' => 'gzip') }
+      deflate_response = respond_with(Zlib.deflate(payload.to_json), 'content-encoding: deflate')
+
+      expect(result[:request][:payload]).to eq(payload)
+      expect(result[:response][:payload]).to eq(payload)
+      expect(parse(deflate_response)[:response][:payload]).to eq(payload)
+    end
+
+    it 'decompresses a payload split across chunks' do
+      gzip = Zlib.gzip('<p>ż</p>')
+      response = chunked(gzip[0, 9], gzip[9..]).sub("\r\n", "\r\nContent-Encoding: gzip\r\n".b)
+
+      expect(parse(response)[:response][:payload]).to eq('<p>ż</p>')
+    end
+
+    it 'keeps a compressed payload that cannot be decompressed' do
+      output = capture(respond_with(Zlib.gzip('{"a":1}'), 'Content-Encoding: gzip')) { |http| http.get('/') }
+      decompressed = output.sub(/^(reading .*\n-> ).*$/) { "#{Regexp.last_match(1)}#{'{"a":1}'.dump}" }
+      truncated = output.sub(/(\\x00)+"$/, '"')
+
+      expect(described_class.new(decompressed).call[:response][:payload]).to eq('a' => 1)
+      expect(described_class.new(truncated).call[:response][:payload]).to start_with("\x1F\x8B")
     end
 
     it 'keeps bytes that are not valid UTF-8' do
